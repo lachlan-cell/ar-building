@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>Building AR Guide</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      background: #0a0a0f;
+      color: #fff;
+      overflow: hidden;
+      height: 100vh;
+      width: 100vw;
+    }
+
+    /* ── Loading screen ── */
+    #loading {
+      position: absolute;
+      inset: 0;
+      background: #0a0a0f;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+      gap: 20px;
+      transition: opacity 0.5s;
+    }
+    #loading h1 {
+      font-size: 1.4rem;
+      font-weight: 500;
+      letter-spacing: 0.05em;
+      color: #e0e0e0;
+    }
+    #loading p {
+      font-size: 0.85rem;
+      color: #888;
+      text-align: center;
+      max-width: 260px;
+      line-height: 1.6;
+    }
+    .spinner {
+      width: 36px; height: 36px;
+      border: 3px solid #333;
+      border-top-color: #6c8fff;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── QR landing (when opened via ?room=ID) ── */
+    #qr-landing {
+      display: none;
+      position: absolute;
+      inset: 0;
+      background: #0a0a0f;
+      z-index: 90;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 32px 24px;
+      gap: 24px;
+    }
+    #qr-landing.active { display: flex; }
+
+    /* ── Camera AR view ── */
+    #ar-container {
+      position: absolute;
+      inset: 0;
+      display: none;
+    }
+    #ar-container.active { display: block; }
+
+    /* A-Frame / MindAR fills container */
+    a-scene {
+      position: absolute !important;
+      inset: 0 !important;
+      width: 100% !important;
+      height: 100% !important;
+    }
+
+    /* ── AR overlay card (shown when target detected) ── */
+    #ar-overlay {
+      position: absolute;
+      bottom: 0; left: 0; right: 0;
+      background: linear-gradient(to top, rgba(0,0,0,0.92) 60%, transparent);
+      padding: 32px 24px 40px;
+      transform: translateY(100%);
+      transition: transform 0.4s cubic-bezier(0.25, 0.8, 0.25, 1);
+      z-index: 10;
+      pointer-events: none;
+    }
+    #ar-overlay.visible { transform: translateY(0); pointer-events: all; }
+
+    .overlay-room-name {
+      font-size: 1.5rem;
+      font-weight: 600;
+      margin-bottom: 6px;
+      color: #fff;
+    }
+    .overlay-description {
+      font-size: 0.9rem;
+      color: #bbb;
+      line-height: 1.5;
+      margin-bottom: 16px;
+    }
+    .overlay-badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    .badge {
+      background: rgba(108, 143, 255, 0.18);
+      border: 1px solid rgba(108, 143, 255, 0.4);
+      color: #aac0ff;
+      font-size: 0.75rem;
+      padding: 4px 10px;
+      border-radius: 20px;
+    }
+    .overlay-photo {
+      width: 100%;
+      max-height: 160px;
+      object-fit: cover;
+      border-radius: 10px;
+      margin-bottom: 16px;
+      display: none;
+    }
+    .overlay-photo.loaded { display: block; }
+    .overlay-link {
+      display: inline-block;
+      background: #6c8fff;
+      color: #fff;
+      text-decoration: none;
+      padding: 10px 20px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      font-weight: 500;
+    }
+
+    /* ── Top HUD bar ── */
+    #hud {
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      padding: 16px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: linear-gradient(to bottom, rgba(0,0,0,0.6), transparent);
+      z-index: 10;
+    }
+    #hud-title {
+      font-size: 0.85rem;
+      font-weight: 500;
+      letter-spacing: 0.06em;
+      color: #ddd;
+    }
+    #scan-hint {
+      font-size: 0.75rem;
+      color: #888;
+    }
+
+    /* ── Scanning reticle ── */
+    #reticle {
+      position: absolute;
+      top: 50%; left: 50%;
+      transform: translate(-50%, -60%);
+      width: 200px; height: 200px;
+      pointer-events: none;
+      z-index: 5;
+    }
+    #reticle svg { width: 100%; height: 100%; }
+
+    /* ── QR landing card styles ── */
+    .qr-card {
+      background: #111118;
+      border: 1px solid #222;
+      border-radius: 16px;
+      padding: 28px 24px;
+      width: 100%;
+      max-width: 380px;
+    }
+    .qr-card-label {
+      font-size: 0.7rem;
+      letter-spacing: 0.12em;
+      color: #6c8fff;
+      text-transform: uppercase;
+      margin-bottom: 8px;
+    }
+    .qr-card-name {
+      font-size: 1.6rem;
+      font-weight: 600;
+      margin-bottom: 8px;
+    }
+    .qr-card-desc {
+      font-size: 0.9rem;
+      color: #aaa;
+      line-height: 1.6;
+      margin-bottom: 20px;
+    }
+    .qr-card-photo {
+      width: 100%;
+      border-radius: 10px;
+      object-fit: cover;
+      max-height: 200px;
+      display: none;
+      margin-bottom: 16px;
+    }
+    .qr-card-photo.loaded { display: block; }
+    .qr-card-badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 20px;
+    }
+    .qr-card-link {
+      display: block;
+      text-align: center;
+      background: #6c8fff;
+      color: #fff;
+      text-decoration: none;
+      padding: 12px;
+      border-radius: 10px;
+      font-weight: 500;
+    }
+    .back-btn {
+      background: none;
+      border: 1px solid #333;
+      color: #888;
+      padding: 10px 20px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      cursor: pointer;
+      width: 100%;
+      max-width: 380px;
+    }
+
+    /* ── Mode select screen ── */
+    #mode-select {
+      display: none;
+      position: absolute;
+      inset: 0;
+      background: #0a0a0f;
+      z-index: 80;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 32px 24px;
+      gap: 16px;
+    }
+    #mode-select.active { display: flex; }
+    #mode-select h2 {
+      font-size: 1.2rem;
+      font-weight: 500;
+      color: #e0e0e0;
+      margin-bottom: 8px;
+      text-align: center;
+    }
+    #mode-select p {
+      font-size: 0.85rem;
+      color: #666;
+      text-align: center;
+      max-width: 300px;
+      line-height: 1.6;
+      margin-bottom: 16px;
+    }
+    .mode-btn {
+      width: 100%;
+      max-width: 340px;
+      padding: 18px 24px;
+      border-radius: 12px;
+      border: 1px solid #222;
+      background: #111118;
+      color: #fff;
+      font-size: 1rem;
+      font-weight: 500;
+      cursor: pointer;
+      text-align: left;
+      transition: border-color 0.2s, background 0.2s;
+    }
+    .mode-btn:hover { border-color: #6c8fff; background: #13131e; }
+    .mode-btn span {
+      display: block;
+      font-size: 0.78rem;
+      color: #666;
+      font-weight: 400;
+      margin-top: 4px;
+    }
+  </style>
+</head>
+<body>
+
+<!-- ── Loading screen ── -->
+<div id="loading">
+  <div class="spinner"></div>
+  <h1>Building AR Guide</h1>
+  <p>Starting up…</p>
+</div>
+
+<!-- ── Mode selection ── -->
+<div id="mode-select">
+  <h2>How are you scanning?</h2>
+  <p>Choose the method that matches the marker at this location</p>
+  <button class="mode-btn" onclick="startImageAR()">
+    Point at an image or sign
+    <span>Use camera to recognise a room photo or poster</span>
+  </button>
+  <button class="mode-btn" onclick="showQRInstructions()">
+    I scanned a QR code
+    <span>Enter the room number printed on the QR sticker</span>
+  </button>
+</div>
+
+<!-- ── QR landing (opened via URL) ── -->
+<div id="qr-landing">
+  <div class="qr-card" id="qr-card-content">
+    <div class="qr-card-label">Room information</div>
+    <div class="qr-card-name" id="qr-name">Loading…</div>
+    <img class="qr-card-photo" id="qr-photo" alt="Room photo" onload="this.classList.add('loaded')"/>
+    <div class="qr-card-desc" id="qr-desc"></div>
+    <div class="qr-card-badges" id="qr-badges"></div>
+    <a class="qr-card-link" id="qr-link" style="display:none">Book this room</a>
+  </div>
+  <button class="back-btn" onclick="location.href=location.pathname">Scan another room</button>
+</div>
+
+<!-- ── Image AR camera view ── -->
+<div id="ar-container">
+  <!-- MindAR + A-Frame scene injected here by JS after targets.mind loads -->
+</div>
+
+<!-- ── HUD (shown during image AR) ── -->
+<div id="hud" style="display:none">
+  <div id="hud-title">Building AR Guide</div>
+  <div id="scan-hint">Point at a room image</div>
+</div>
+
+<!-- ── Scanning reticle ── -->
+<div id="reticle" style="display:none">
+  <svg viewBox="0 0 200 200" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path d="M10 60 L10 10 L60 10" stroke="rgba(108,143,255,0.8)" stroke-width="3" stroke-linecap="round"/>
+    <path d="M140 10 L190 10 L190 60" stroke="rgba(108,143,255,0.8)" stroke-width="3" stroke-linecap="round"/>
+    <path d="M10 140 L10 190 L60 190" stroke="rgba(108,143,255,0.8)" stroke-width="3" stroke-linecap="round"/>
+    <path d="M190 140 L190 190 L140 190" stroke="rgba(108,143,255,0.8)" stroke-width="3" stroke-linecap="round"/>
+    <circle cx="100" cy="100" r="4" fill="rgba(108,143,255,0.5)"/>
+  </svg>
+</div>
+
+<!-- ── AR info overlay (slides up when target found) ── -->
+<div id="ar-overlay">
+  <img class="overlay-photo" id="overlay-photo" alt="Room photo" onload="this.classList.add('loaded')"/>
+  <div class="overlay-room-name" id="overlay-name"></div>
+  <div class="overlay-description" id="overlay-desc"></div>
+  <div class="overlay-badges" id="overlay-badges"></div>
+  <a class="overlay-link" id="overlay-link" style="display:none">Book this room</a>
+</div>
+
+
+<script>
+// ─────────────────────────────────────────────
+// CONFIG
+// ─────────────────────────────────────────────
+const CONTENT_URL = './content/rooms.json';
+const TARGETS_URL = './targets.mind'; // compiled MindAR target file
+
+let roomsData = [];
+let arStarted = false;
+
+// ─────────────────────────────────────────────
+// STARTUP
+// ─────────────────────────────────────────────
+async function init() {
+  // Load rooms content
+  try {
+    const res = await fetch(CONTENT_URL);
+    roomsData = (await res.json()).rooms;
+  } catch(e) {
+    showError('Could not load room data. Check that content/rooms.json exists.');
+    return;
+  }
+
+  // Check if opened via QR code URL param
+  const params = new URLSearchParams(location.search);
+  const roomId = params.get('room');
+
+  if (roomId) {
+    showQRLanding(roomId);
+  } else {
+    showModeSelect();
+  }
+}
+
+function showModeSelect() {
+  hide('loading');
+  show('mode-select');
+}
+
+// ─────────────────────────────────────────────
+// QR LANDING
+// ─────────────────────────────────────────────
+function showQRLanding(roomId) {
+  const room = roomsData.find(r => r.id === roomId);
+  hide('loading');
+
+  if (!room) {
+    document.getElementById('qr-name').textContent = 'Room not found';
+    document.getElementById('qr-desc').textContent = 'No information is available for this room ID: ' + roomId;
+  } else {
+    document.getElementById('qr-name').textContent = room.name;
+    document.getElementById('qr-desc').textContent = room.description || '';
+
+    if (room.photo) {
+      const img = document.getElementById('qr-photo');
+      img.src = room.photo;
+    }
+
+    const badgesEl = document.getElementById('qr-badges');
+    if (room.badges && room.badges.length) {
+      badgesEl.innerHTML = room.badges.map(b => `<span class="badge">${b}</span>`).join('');
+    }
+
+    const linkEl = document.getElementById('qr-link');
+    if (room.booking_url) {
+      linkEl.href = room.booking_url;
+      linkEl.style.display = 'block';
+    }
+  }
+
+  show('qr-landing');
+}
+
+// ─────────────────────────────────────────────
+// IMAGE RECOGNITION AR
+// ─────────────────────────────────────────────
+async function startImageAR() {
+  hide('mode-select');
+  show('loading');
+  document.querySelector('#loading p').textContent = 'Loading AR engine…';
+
+  // Load MindAR + A-Frame scripts dynamically
+  await loadScript('https://cdn.jsdelivr.net/npm/mind-ar@1.2.2/dist/mindar-image.prod.js');
+  await loadScript('https://aframe.io/releases/1.4.0/aframe.min.js');
+  await loadScript('https://cdn.jsdelivr.net/npm/mind-ar@1.2.2/dist/mindar-image-aframe.prod.js');
+
+  document.querySelector('#loading p').textContent = 'Loading room targets…';
+
+  // Check targets.mind exists
+  try {
+    const check = await fetch(TARGETS_URL, { method: 'HEAD' });
+    if (!check.ok) throw new Error('targets.mind not found');
+  } catch(e) {
+    showError('targets.mind not found. Please compile your reference images first (see setup guide).');
+    return;
+  }
+
+  // Build the A-Frame scene for all image-triggered rooms
+  const imageRooms = roomsData.filter(r => r.trigger === 'image');
+  buildARScene(imageRooms);
+
+  hide('loading');
+  show('ar-container');
+  document.getElementById('hud').style.display = 'flex';
+  document.getElementById('reticle').style.display = 'block';
+}
+
+function buildARScene(rooms) {
+  const container = document.getElementById('ar-container');
+
+  // Build asset tags
+  const assets = rooms
+    .filter(r => r.photo)
+    .map(r => `<img id="photo-${r.id}" src="${r.photo}" crossorigin="anonymous"/>`)
+    .join('\n');
+
+  // Build target entities
+  const entities = rooms.map((room, idx) => {
+    const photoAsset = room.photo ? `#photo-${room.id}` : '';
+    return `
+    <a-entity mindar-image-target="targetIndex: ${idx}" data-room-id="${room.id}">
+      ${photoAsset ? `<a-image src="${photoAsset}" position="0 0.1 0" width="1" height="0.6" opacity="0.85"></a-image>` : ''}
+      <a-text
+        value="${room.name}"
+        position="0 -0.45 0"
+        align="center"
+        color="#ffffff"
+        width="1.8"
+        font="https://cdn.aframe.io/fonts/Roboto-msdf.json"
+      ></a-text>
+    </a-entity>`;
+  }).join('\n');
+
+  container.innerHTML = `
+    <a-scene
+      mindar-image="imageTargetSrc: ${TARGETS_URL}; autoStart: true; uiLoading: no; uiError: no; uiScanning: no;"
+      color-space="sRGB"
+      renderer="colorManagement: true; physicallyCorrectLights: true"
+      vr-mode-ui="enabled: false"
+      device-orientation-permission-ui="enabled: false"
+    >
+      <a-assets>${assets}</a-assets>
+      <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
+      ${entities}
+    </a-scene>`;
+
+  // Listen for target found/lost events
+  setTimeout(() => {
+    const sceneEl = container.querySelector('a-scene');
+    if (!sceneEl) return;
+
+    sceneEl.addEventListener('arReady', () => {
+      document.getElementById('scan-hint').textContent = 'Point at a room image';
+    });
+
+    rooms.forEach((room, idx) => {
+      const targetEl = container.querySelectorAll('[mindar-image-target]')[idx];
+      if (!targetEl) return;
+
+      targetEl.addEventListener('targetFound', () => showOverlay(room));
+      targetEl.addEventListener('targetLost',  () => hideOverlay());
+    });
+  }, 1000);
+}
+
+function showOverlay(room) {
+  document.getElementById('overlay-name').textContent = room.name;
+  document.getElementById('overlay-desc').textContent = room.description || '';
+  document.getElementById('scan-hint').textContent = 'Viewing: ' + room.name;
+
+  const photoEl = document.getElementById('overlay-photo');
+  if (room.photo) { photoEl.src = room.photo; }
+
+  const badgesEl = document.getElementById('overlay-badges');
+  badgesEl.innerHTML = room.badges
+    ? room.badges.map(b => `<span class="badge">${b}</span>`).join('')
+    : '';
+
+  const linkEl = document.getElementById('overlay-link');
+  if (room.booking_url) {
+    linkEl.href = room.booking_url;
+    linkEl.style.display = 'inline-block';
+  } else {
+    linkEl.style.display = 'none';
+  }
+
+  document.getElementById('ar-overlay').classList.add('visible');
+}
+
+function hideOverlay() {
+  document.getElementById('ar-overlay').classList.remove('visible');
+  document.getElementById('scan-hint').textContent = 'Point at a room image';
+}
+
+function showQRInstructions() {
+  alert('To use QR mode: scan the QR code printed near the room door. It will open this app automatically and show the room information.');
+}
+
+// ─────────────────────────────────────────────
+// UTILITIES
+// ─────────────────────────────────────────────
+function show(id) { document.getElementById(id).classList.add('active'); }
+function hide(id) { document.getElementById(id).classList.remove('active'); }
+
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = src;
+    s.onload = resolve;
+    s.onerror = () => reject(new Error('Failed to load: ' + src));
+    document.head.appendChild(s);
+  });
+}
+
+function showError(msg) {
+  hide('loading');
+  hide('mode-select');
+  document.getElementById('loading').style.display = 'flex';
+  document.querySelector('#loading h1').textContent = 'Setup required';
+  document.querySelector('#loading p').textContent = msg;
+  document.querySelector('.spinner').style.display = 'none';
+  document.getElementById('loading').style.opacity = '1';
+  document.getElementById('loading').classList.add('active');
+}
+
+// ─────────────────────────────────────────────
+// START
+// ─────────────────────────────────────────────
+window.addEventListener('load', init);
+</script>
+</body>
+</html>
